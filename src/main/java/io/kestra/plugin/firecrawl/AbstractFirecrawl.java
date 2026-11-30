@@ -1,5 +1,7 @@
 package io.kestra.plugin.firecrawl;
 
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +10,7 @@ import com.firecrawl.client.FirecrawlClient;
 import com.firecrawl.models.ScrapeOptions;
 
 import io.kestra.core.exceptions.IllegalVariableEvaluationException;
+import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
 import io.kestra.core.runners.RunContext;
@@ -15,6 +18,8 @@ import io.kestra.core.runners.RunContext;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
+import okhttp3.Credentials;
+import okhttp3.OkHttpClient;
 
 @SuperBuilder
 @ToString
@@ -22,6 +27,9 @@ import lombok.experimental.SuperBuilder;
 @Getter
 @NoArgsConstructor
 public abstract class AbstractFirecrawl extends Task implements FirecrawlInterface {
+
+    // Mirrors the Firecrawl client's own HTTP timeout, which an injected OkHttp client replaces.
+    private static final Duration DEFAULT_HTTP_TIMEOUT = Duration.ofMinutes(5);
 
     @NotNull
     @ToString.Exclude
@@ -42,13 +50,75 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
 
     protected Property<Duration> requestTimeout;
 
+    // Excluded from toString so the proxy credentials can never be logged.
+    @ToString.Exclude
+    protected ProxyConfiguration proxy;
+
     protected FirecrawlClient client(RunContext runContext) throws IllegalVariableEvaluationException {
         var builder = FirecrawlClient.builder()
             .apiKey(runContext.render(this.apiKey).as(String.class).orElseThrow(() -> new IllegalArgumentException("apiKey is required")));
 
         runContext.render(this.baseUrl).as(String.class).ifPresent(builder::apiUrl);
 
+        var rProxy = proxy(runContext);
+        if (rProxy != null) {
+            var rRequestTimeout = runContext.render(this.requestTimeout).as(Duration.class).orElse(DEFAULT_HTTP_TIMEOUT);
+            var httpTimeout = rRequestTimeout.compareTo(DEFAULT_HTTP_TIMEOUT) > 0 ? rRequestTimeout : DEFAULT_HTTP_TIMEOUT;
+            builder.httpClient(proxiedHttpClient(rProxy, httpTimeout));
+        }
+
         return builder.build();
+    }
+
+    private record RenderedProxy(Proxy proxy, String username, String password) {
+        @Override
+        public String toString() {
+            return "RenderedProxy[" + proxy + "]";
+        }
+    }
+
+    private RenderedProxy proxy(RunContext runContext) throws IllegalVariableEvaluationException {
+        if (this.proxy == null) {
+            return null;
+        }
+
+        var rAddress = runContext.render(this.proxy.getAddress()).as(String.class).orElse(null);
+        if (rAddress == null || rAddress.isBlank()) {
+            return null;
+        }
+
+        var rType = runContext.render(this.proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.HTTP);
+        if (rType == Proxy.Type.DIRECT) {
+            return null;
+        }
+
+        var rPort = runContext.render(this.proxy.getPort()).as(Integer.class)
+            .orElseThrow(() -> new IllegalArgumentException("proxy.port is required when proxy.address is set"));
+        var rUsername = runContext.render(this.proxy.getUsername()).as(String.class).orElse(null);
+        var rPassword = runContext.render(this.proxy.getPassword()).as(String.class).orElse("");
+
+        return new RenderedProxy(new Proxy(rType, new InetSocketAddress(rAddress, rPort)), rUsername, rPassword);
+    }
+
+    private static OkHttpClient proxiedHttpClient(RenderedProxy rProxy, Duration timeout) {
+        var httpClient = new OkHttpClient.Builder()
+            .proxy(rProxy.proxy())
+            .connectTimeout(timeout)
+            .readTimeout(timeout)
+            .writeTimeout(timeout);
+
+        if (rProxy.username() != null) {
+            var credentials = Credentials.basic(rProxy.username(), rProxy.password());
+            httpClient.proxyAuthenticator((route, response) -> {
+                // Already sent once and rejected: give up instead of looping on 407.
+                if (response.request().header("Proxy-Authorization") != null) {
+                    return null;
+                }
+                return response.request().newBuilder().header("Proxy-Authorization", credentials).build();
+            });
+        }
+
+        return httpClient.build();
     }
 
     protected ScrapeOptions scrapeOptions(RunContext runContext) throws IllegalVariableEvaluationException {

@@ -65,6 +65,26 @@ import lombok.experimental.SuperBuilder;
                     onlyMainContent: true
                     waitFor: PT2S
                 """
+        ),
+        @Example(
+            title = "Scrape a page through an authenticated HTTP proxy.",
+            full = true,
+            code = """
+                id: firecrawl_scrape_proxy
+                namespace: company.team
+
+                tasks:
+                  - id: scrape
+                    type: io.kestra.plugin.firecrawl.Scrape
+                    apiKey: "{{ secret('FIRECRAWL_API_KEY') }}"
+                    url: https://example.com
+                    proxy:
+                      type: HTTP
+                      address: proxy.example.com
+                      port: 3128
+                      username: "{{ secret('PROXY_USERNAME') }}"
+                      password: "{{ secret('PROXY_PASSWORD') }}"
+                """
         )
     }
 )
