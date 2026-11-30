@@ -19,6 +19,7 @@ import jakarta.inject.Inject;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -88,9 +89,48 @@ class ScrapeProxyTest {
         var runContext = runContextFactory.of(Map.of("proxyUser", "user", "proxyPassword", "wrong"));
         var task = scrape().build();
 
-        assertThrows(Exception.class, () -> task.run(runContext));
+        var exception = assertThrows(Exception.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("407"));
         // One challenge-less attempt plus a single authenticated retry, then the authenticator gives up.
         proxyServer.verify(2, postRequestedFor(urlEqualTo(SCRAPE_PATH)));
     }
 
+    @Test
+    void shouldFailWithoutProxyCredentials() {
+        proxyServer.resetAll();
+        stubProxy("user", "s3cret");
+
+        var runContext = runContextFactory.of(Map.of());
+        var task = scrape()
+            .proxy(ProxyConfiguration.builder()
+                .type(Property.ofValue(Proxy.Type.HTTP))
+                .address(Property.ofValue("localhost"))
+                .port(Property.ofValue(proxyServer.getPort()))
+                .build())
+            .build();
+
+        var exception = assertThrows(Exception.class, () -> task.run(runContext));
+        assertThat(exception.getMessage(), containsString("407"));
+        proxyServer.verify(1, postRequestedFor(urlEqualTo(SCRAPE_PATH)));
+    }
+
+    @Test
+    void shouldRejectSocksProxyWithCredentials() {
+        proxyServer.resetAll();
+        stubProxy("user", "s3cret");
+
+        var runContext = runContextFactory.of(Map.of("proxyUser", "user", "proxyPassword", "s3cret"));
+        var task = scrape()
+            .proxy(ProxyConfiguration.builder()
+                .type(Property.ofValue(Proxy.Type.SOCKS))
+                .address(Property.ofValue("localhost"))
+                .port(Property.ofValue(proxyServer.getPort()))
+                .username(Property.ofExpression("{{ proxyUser }}"))
+                .password(Property.ofExpression("{{ proxyPassword }}"))
+                .build())
+            .build();
+
+        assertThrows(IllegalArgumentException.class, () -> task.run(runContext));
+        proxyServer.verify(0, postRequestedFor(urlEqualTo(SCRAPE_PATH)));
+    }
 }

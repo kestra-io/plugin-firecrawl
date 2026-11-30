@@ -97,6 +97,11 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
         var rUsername = runContext.render(this.proxy.getUsername()).as(String.class).orElse(null);
         var rPassword = runContext.render(this.proxy.getPassword()).as(String.class).orElse("");
 
+        // OkHttp's proxyAuthenticator is not used for SOCKS proxies, so credentials would be silently dropped.
+        if (rType == Proxy.Type.SOCKS && rUsername != null) {
+            throw new IllegalArgumentException("proxy.username and proxy.password are only supported for HTTP proxies");
+        }
+
         return new RenderedProxy(new Proxy(rType, new InetSocketAddress(rAddress, rPort)), rUsername, rPassword);
     }
 

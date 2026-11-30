@@ -76,7 +76,7 @@ public interface FirecrawlInterface {
         title = "HTTP proxy",
         description = """
             Proxy used to reach the Firecrawl API, with `type` (defaults to `HTTP`), `address`, `port` and optional `username` and `password`. \
-            When a `username` is set, it is sent to the proxy as Basic `Proxy-Authorization` credentials; store the password as a Kestra secret. \
+            When a `username` is set, it is sent to the proxy as Basic `Proxy-Authorization` credentials; store the password as a Kestra secret. Credentials are only supported with `type: HTTP`. \
             When not set, requests go out directly."""
     )
     @PluginProperty(group = "connection")

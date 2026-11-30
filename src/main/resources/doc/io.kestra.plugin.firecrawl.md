@@ -12,7 +12,7 @@ To avoid repeating it on every task, set it once with [plugin defaults](https://
 
 To target a self-hosted Firecrawl instance, set `baseUrl` to its address without the `/v2` suffix. It defaults to `https://api.firecrawl.dev`.
 
-To reach the API through an HTTP proxy, set `proxy` with `address` and `port` (`type` defaults to `HTTP`). Add `username` and `password`, ideally from secrets, for a proxy that requires Basic authentication.
+To reach the API through an HTTP proxy, set `proxy` with `address` and `port` (`type` defaults to `HTTP`). Add `username` and `password`, ideally from secrets, for a proxy that requires Basic authentication (credentials are only supported with `type: HTTP`).
 
 ## Tasks
 
