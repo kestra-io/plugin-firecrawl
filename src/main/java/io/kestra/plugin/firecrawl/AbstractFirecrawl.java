@@ -61,10 +61,13 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
         runContext.render(this.baseUrl).as(String.class).ifPresent(builder::apiUrl);
 
         var rProxy = proxy(runContext);
-        if (rProxy != null) {
-            var rRequestTimeout = runContext.render(this.requestTimeout).as(Duration.class).orElse(DEFAULT_HTTP_TIMEOUT);
-            var httpTimeout = rRequestTimeout.compareTo(DEFAULT_HTTP_TIMEOUT) > 0 ? rRequestTimeout : DEFAULT_HTTP_TIMEOUT;
-            builder.httpClient(proxiedHttpClient(rProxy, httpTimeout));
+        var rRequestTimeout = runContext.render(this.requestTimeout).as(Duration.class);
+
+        // Only replace the SDK's own HTTP client when needed, so the default path is unchanged.
+        if (rProxy != null || rRequestTimeout.isPresent()) {
+            var requested = rRequestTimeout.orElse(DEFAULT_HTTP_TIMEOUT);
+            var httpTimeout = requested.compareTo(DEFAULT_HTTP_TIMEOUT) > 0 ? requested : DEFAULT_HTTP_TIMEOUT;
+            builder.httpClient(httpClient(rProxy, httpTimeout));
         }
 
         return builder.build();
@@ -84,12 +87,14 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
 
         var rAddress = runContext.render(this.proxy.getAddress()).as(String.class).orElse(null);
         if (rAddress == null || rAddress.isBlank()) {
-            return null;
+            throw new IllegalArgumentException("proxy.address is required when proxy is set");
         }
 
-        var rType = runContext.render(this.proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.HTTP);
+        // ProxyConfiguration defaults `type` to DIRECT, so an omitted type arrives as DIRECT: treat it as HTTP
+        // since a proxy address was given.
+        var rType = runContext.render(this.proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
         if (rType == Proxy.Type.DIRECT) {
-            return null;
+            rType = Proxy.Type.HTTP;
         }
 
         var rPort = runContext.render(this.proxy.getPort()).as(Integer.class)
@@ -105,13 +110,17 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
         return new RenderedProxy(new Proxy(rType, new InetSocketAddress(rAddress, rPort)), rUsername, rPassword);
     }
 
-    private static OkHttpClient proxiedHttpClient(RenderedProxy rProxy, Duration timeout) {
+    private static OkHttpClient httpClient(RenderedProxy rProxy, Duration timeout) {
         var httpClient = new OkHttpClient.Builder()
-            .proxy(rProxy.proxy())
             .connectTimeout(timeout)
             .readTimeout(timeout)
             .writeTimeout(timeout);
 
+        if (rProxy == null) {
+            return httpClient.build();
+        }
+
+        httpClient.proxy(rProxy.proxy());
         if (rProxy.username() != null) {
             var credentials = Credentials.basic(rProxy.username(), rProxy.password());
             httpClient.proxyAuthenticator((route, response) -> {

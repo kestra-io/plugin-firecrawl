@@ -13,6 +13,8 @@ import io.kestra.core.http.client.configurations.ProxyConfiguration;
 import io.kestra.core.junit.annotations.KestraTest;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.runners.RunContextFactory;
+import io.kestra.core.serializers.JacksonMapper;
+import io.kestra.core.utils.IdUtils;
 
 import jakarta.inject.Inject;
 
@@ -54,7 +56,7 @@ class ScrapeProxyTest {
 
     private Scrape.ScrapeBuilder<?, ?> scrape() {
         return Scrape.builder()
-            .id("scrape")
+            .id(IdUtils.create())
             .type(Scrape.class.getName())
             .apiKey(Property.ofValue("fc-test"))
             .baseUrl(Property.ofValue(TARGET))
@@ -132,5 +134,43 @@ class ScrapeProxyTest {
 
         assertThrows(IllegalArgumentException.class, () -> task.run(runContext));
         proxyServer.verify(0, postRequestedFor(urlEqualTo(SCRAPE_PATH)));
+    }
+
+    @Test
+    void shouldDefaultProxyTypeToHttpWhenOmittedInYaml() throws Exception {
+        proxyServer.resetAll();
+        stubProxy("user", "s3cret");
+
+        var yaml = """
+            id: %s
+            type: io.kestra.plugin.firecrawl.Scrape
+            apiKey: fc-test
+            baseUrl: %s
+            url: https://example.com
+            proxy:
+              address: localhost
+              port: %d
+              username: user
+              password: s3cret
+            """.formatted(IdUtils.create(), TARGET, proxyServer.getPort());
+        var task = JacksonMapper.ofYaml().readValue(yaml, Scrape.class);
+
+        var output = task.run(runContextFactory.of(Map.of()));
+
+        assertThat(output.getMarkdown(), is("# Through proxy"));
+        proxyServer.verify(1, postRequestedFor(urlEqualTo(SCRAPE_PATH))
+            .withHeader("Proxy-Authorization", equalTo("Basic " + Base64.getEncoder().encodeToString("user:s3cret".getBytes()))));
+    }
+
+    @Test
+    void shouldRejectProxyWithoutAddress() {
+        var task = scrape()
+            .proxy(ProxyConfiguration.builder()
+                .port(Property.ofValue(proxyServer.getPort()))
+                .build())
+            .build();
+
+        var exception = assertThrows(IllegalArgumentException.class, () -> task.run(runContextFactory.of(Map.of())));
+        assertThat(exception.getMessage(), is("proxy.address is required when proxy is set"));
     }
 }
