@@ -28,7 +28,7 @@ import okhttp3.OkHttpClient;
 @NoArgsConstructor
 public abstract class AbstractFirecrawl extends Task implements FirecrawlInterface {
 
-    // Mirrors the Firecrawl client's own HTTP timeout, which an injected OkHttp client replaces.
+    // Floor for the HTTP timeout, matching the Firecrawl client's own default.
     private static final Duration DEFAULT_HTTP_TIMEOUT = Duration.ofMinutes(5);
 
     @NotNull
@@ -50,7 +50,6 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
 
     protected Property<Duration> requestTimeout;
 
-    // Excluded from toString so the proxy credentials can never be logged.
     @ToString.Exclude
     protected ProxyConfiguration proxy;
 
@@ -63,10 +62,12 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
         var rProxy = proxy(runContext);
         var rRequestTimeout = runContext.render(this.requestTimeout).as(Duration.class);
 
-        // Only replace the SDK's own HTTP client when needed, so the default path is unchanged.
-        if (rProxy != null || rRequestTimeout.isPresent()) {
-            var requested = rRequestTimeout.orElse(DEFAULT_HTTP_TIMEOUT);
-            var httpTimeout = requested.compareTo(DEFAULT_HTTP_TIMEOUT) > 0 ? requested : DEFAULT_HTTP_TIMEOUT;
+        var requested = rRequestTimeout.orElse(DEFAULT_HTTP_TIMEOUT);
+        var httpTimeout = requested.compareTo(DEFAULT_HTTP_TIMEOUT) > 0 ? requested : DEFAULT_HTTP_TIMEOUT;
+        builder.timeoutMs(httpTimeout.toMillis());
+
+        // Only inject our own HTTP client for a proxy; otherwise the SDK builds its own from timeoutMs.
+        if (rProxy != null) {
             builder.httpClient(httpClient(rProxy, httpTimeout));
         }
 
@@ -90,8 +91,7 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
             throw new IllegalArgumentException("proxy.address is required when proxy is set");
         }
 
-        // ProxyConfiguration defaults `type` to DIRECT, so an omitted type arrives as DIRECT: treat it as HTTP
-        // since a proxy address was given.
+        // ProxyConfiguration defaults type to DIRECT: with an address, treat it as HTTP.
         var rType = runContext.render(this.proxy.getType()).as(Proxy.Type.class).orElse(Proxy.Type.DIRECT);
         if (rType == Proxy.Type.DIRECT) {
             rType = Proxy.Type.HTTP;
@@ -115,10 +115,6 @@ public abstract class AbstractFirecrawl extends Task implements FirecrawlInterfa
             .connectTimeout(timeout)
             .readTimeout(timeout)
             .writeTimeout(timeout);
-
-        if (rProxy == null) {
-            return httpClient.build();
-        }
 
         httpClient.proxy(rProxy.proxy());
         if (rProxy.username() != null) {
